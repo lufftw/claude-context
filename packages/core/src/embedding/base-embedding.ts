@@ -26,13 +26,32 @@ export const WAIT_REASONS: ReadonlySet<EmbedReason> =
     new Set<EmbedReason>(['timeout', 'no-consumer', 'connection-lost']); // 'shutdown' is NOT retried
 
 /**
+ * The five-field model-facts rule (RA-21508 / RA-21510 / RA-21526, U6):
+ * model, modelParams, modelQuant, modelPrecision, modelFull.
+ *
+ * Serving-side ONLY: a fact is what the SERVING side reported for the vector it
+ * produced (the worker's AMQP reply headers). It is NEVER the dispatch-side
+ * value — the dispatch value is what was REQUESTED, not what SERVED. A field the
+ * serving side does not provide is UNKNOWN downstream ('unknown'); it must never
+ * be invented or filled with a guess, and modelFull is only ever a value the
+ * serving side confirmed (never a blanket full).
+ */
+export const MODEL_FACT_FIELDS = ['model', 'modelParams', 'modelQuant', 'modelPrecision', 'modelFull'] as const;
+export type ModelFactField = typeof MODEL_FACT_FIELDS[number];
+export type ModelFacts = Partial<Record<ModelFactField, string>>;
+
+/**
  * Index-aligned per-item result for a partial-tolerant batch embed.
  * A failed slot carries a tagged `reason` (and optional human `detail`) but
  * NEVER a zero/wrong-dimension vector — callers can skip it without corrupting
  * the collection.
+ *
+ * `modelFacts` (ok slots only) carries the serving-side model facts for the
+ * vector in that slot, verbatim as the serving side reported them. Absent when
+ * the serving side provided none — never filled with a dispatch-side guess.
  */
 export type EmbedItemResult =
-    | { ok: true; index: number; vector: number[]; dimension: number }
+    | { ok: true; index: number; vector: number[]; dimension: number; modelFacts?: ModelFacts }
     | { ok: false; index: number; reason: EmbedReason; detail?: string };
 
 /**

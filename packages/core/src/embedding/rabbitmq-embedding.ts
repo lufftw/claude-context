@@ -18,7 +18,7 @@ export function withHeartbeat(url: string, seconds: number | undefined): string 
     return parsed.toString();
 }
 import { randomUUID } from 'node:crypto';
-import { Embedding, EmbeddingVector, EmbedItemResult, EmbedReason, WAIT_REASONS } from './base-embedding';
+import { Embedding, EmbeddingVector, EmbedItemResult, EmbedReason, ModelFacts, MODEL_FACT_FIELDS, WAIT_REASONS } from './base-embedding';
 import { CONNECT_BACKOFF_MS, CONTEXT_BUSY_BACKOFF_MS, MAX_OVERSIZE_CUTS, isContextBusy, shortenForContextLimit } from './oversize-retry';
 
 /**
@@ -51,7 +51,7 @@ import { CONNECT_BACKOFF_MS, CONTEXT_BUSY_BACKOFF_MS, MAX_OVERSIZE_CUTS, isConte
  * just to learn the dimension.
  */
 export interface RabbitMQEmbeddingConfig {
-    /** Full AMQP URL, e.g. amqp://user:pass@host:5672/inference */
+    /** Full AMQP URL, e.g. amqp://HOST:5672 (no user:pass) */
     url: string;
     /** Target inference queue, e.g. 'embedding.qwen3-8b' */
     queue: string;
@@ -80,7 +80,7 @@ export interface RabbitMQEmbeddingConfig {
 }
 
 interface PendingRequest {
-    resolve: (vector: number[]) => void;
+    resolve: (vector: number[], modelFacts?: ModelFacts) => void;
     reject: (err: Error) => void;
     timer: NodeJS.Timeout;
 }
@@ -240,7 +240,25 @@ export class RabbitMQEmbedding extends Embedding {
                             { embedReason: 'bad-dimension' as EmbedReason }));
                         return;
                     }
-                    pending.resolve(v);
+
+                    // ── U6 (RA-21508/21510/21526): serving-side model facts ───
+                    // The five model facts ride on the REPLY's AMQP message
+                    // headers (U1 worker contract), NOT in the JSON body. Read
+                    // them verbatim; a field the serving side did not send stays
+                    // absent (downstream records 'unknown') — never invented, and
+                    // never the dispatch-side config.modelName (that is what was
+                    // REQUESTED, not what SERVED).
+                    const replyHeaders = (msg as { properties?: { headers?: Record<string, unknown> } }).properties?.headers;
+                    const modelFacts: ModelFacts = {};
+                    if (replyHeaders && typeof replyHeaders === 'object') {
+                        for (const field of MODEL_FACT_FIELDS) {
+                            const rawValue = (replyHeaders as Record<string, unknown>)[field];
+                            if (typeof rawValue === 'string' && rawValue.length > 0) {
+                                modelFacts[field] = rawValue;
+                            }
+                        }
+                    }
+                    pending.resolve(v, Object.keys(modelFacts).length > 0 ? modelFacts : undefined);
                 } catch (err) {
                     console.error(`[RabbitMQEmbedding] reply parse error: ${(err as Error).message}`);
                 }
@@ -294,7 +312,7 @@ export class RabbitMQEmbedding extends Embedding {
     async embed(text: string): Promise<EmbeddingVector> {
         await this.initialize();
         const processed = this.preprocessText(text);
-        const vector = await this.sendOneWithRetry(processed);
+        const { vector } = await this.sendOneWithRetry(processed);
         return { vector, dimension: this.config.dimension };
     }
 
@@ -311,7 +329,7 @@ export class RabbitMQEmbedding extends Embedding {
             while (true) {
                 const idx = cursor++;
                 if (idx >= processed.length) return;
-                const vector = await this.sendOne(processed[idx]);
+                const { vector } = await this.sendOne(processed[idx]);
                 out[idx] = { vector, dimension: this.config.dimension };
             }
         };
@@ -341,12 +359,12 @@ export class RabbitMQEmbedding extends Embedding {
                 const idx = cursor++;
                 if (idx >= processed.length) return;
                 try {
-                    const vector = await this.sendOneWithRetry(processed[idx]);
+                    const { vector, modelFacts } = await this.sendOneWithRetry(processed[idx]);
                     // Defense-in-depth: re-check dimension at the boundary.
                     if (vector.length !== this.config.dimension) {
                         out[idx] = { ok: false, index: idx, reason: 'bad-dimension' };
                     } else {
-                        out[idx] = { ok: true, index: idx, vector, dimension: vector.length };
+                        out[idx] = { ok: true, index: idx, vector, dimension: vector.length, ...(modelFacts && { modelFacts }) };
                     }
                 } catch (err) {
                     const reason = (err as { embedReason?: EmbedReason }).embedReason ?? 'worker-error';
@@ -383,7 +401,7 @@ export class RabbitMQEmbedding extends Embedding {
      * pending entry, or the channel closed) and reuse the configured priority
      * (never escalate).
      */
-    private async sendOneWithRetry(text: string): Promise<number[]> {
+    private async sendOneWithRetry(text: string): Promise<{ vector: number[]; modelFacts?: ModelFacts }> {
         let lastErr: any;
         let cuts = 0;
         let busyResends = 0;
@@ -431,7 +449,7 @@ export class RabbitMQEmbedding extends Embedding {
         throw lastErr;
     }
 
-    private async sendOne(text: string, attempt: number = 0): Promise<number[]> {
+    private async sendOne(text: string, attempt: number = 0): Promise<{ vector: number[]; modelFacts?: ModelFacts }> {
         // Re-establish after a resetState (idempotent + mutex-guarded) so WAIT-class
         // retries can recover from a transient connection/channel drop. Because each
         // retry calls sendOne afresh, it reads the NEW this.replyQueue at publish time.
@@ -476,7 +494,7 @@ export class RabbitMQEmbedding extends Embedding {
         const publishCh = this.publishCh;
         const replyQueue = this.replyQueue;
 
-        return new Promise<number[]>((resolve, reject) => {
+        return new Promise<{ vector: number[]; modelFacts?: ModelFacts }>((resolve, reject) => {
             const timer = setTimeout(() => {
                 if (this.pending.delete(taskId)) {
                     reject(Object.assign(
@@ -485,7 +503,13 @@ export class RabbitMQEmbedding extends Embedding {
                 }
             }, this.config.timeoutMs);
 
-            this.pending.set(taskId, { resolve, reject, timer });
+            // U6: the pending entry's resolve carries the serving-side model
+            // facts (from the reply headers) through to the caller.
+            this.pending.set(taskId, {
+                resolve: (vector, modelFacts) => resolve({ vector, ...(modelFacts && { modelFacts }) }),
+                reject,
+                timer,
+            });
 
             // Default exchange, route by queue name — matches event-search-service pattern
             publishCh.publish(

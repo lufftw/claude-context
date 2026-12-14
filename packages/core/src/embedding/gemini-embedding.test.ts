@@ -26,7 +26,7 @@ describe('GeminiEmbedding', () => {
         });
 
         const embedding = new GeminiEmbedding({
-            apiKey: 'test-api-key',
+            auth: 'test-api-key',
             model: 'gemini-embedding-2',
         });
 
@@ -44,7 +44,7 @@ describe('GeminiEmbedding', () => {
         });
 
         const embedding = new GeminiEmbedding({
-            apiKey: 'test-api-key',
+            auth: 'test-api-key',
             model: 'gemini-embedding-2',
         });
 
@@ -73,7 +73,7 @@ describe('GeminiEmbedding', () => {
         });
 
         const embedding = new GeminiEmbedding({
-            apiKey: 'test-api-key',
+            auth: 'test-api-key',
             model: 'gemini-embedding-001',
         });
 
@@ -101,7 +101,7 @@ describe('GeminiEmbedding', () => {
         });
 
         const embedding = new GeminiEmbedding({
-            apiKey: 'test-api-key',
+            auth: 'test-api-key',
             model: 'gemini-embedding-001',
         });
 
@@ -112,7 +112,7 @@ describe('GeminiEmbedding', () => {
 
     it('returns an empty batch without calling the Gemini API', async () => {
         const embedding = new GeminiEmbedding({
-            apiKey: 'test-api-key',
+            auth: 'test-api-key',
             model: 'gemini-embedding-2',
         });
 
