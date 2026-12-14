@@ -24,7 +24,7 @@ describe('VoyageAIEmbedding', () => {
         });
 
         const embedding = new VoyageAIEmbedding({
-            apiKey: 'test-api-key',
+            auth: 'test-api-key',
             model: 'voyage-4-nano',
         });
 
@@ -43,7 +43,7 @@ describe('VoyageAIEmbedding', () => {
 
         for (const model of defaultDimensionModels) {
             const embedding = new VoyageAIEmbedding({
-                apiKey: 'test-api-key',
+                auth: 'test-api-key',
                 model,
             });
 

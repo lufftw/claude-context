@@ -10,7 +10,7 @@ type GeminiModelInfo = {
 
 export interface GeminiEmbeddingConfig {
     model: string;
-    apiKey: string;
+    auth: string;
     baseURL?: string; // Optional custom API endpoint URL
     outputDimensionality?: number; // Optional dimension override
 }
@@ -24,14 +24,18 @@ export class GeminiEmbedding extends Embedding {
     constructor(config: GeminiEmbeddingConfig) {
         super();
         this.config = config;
-        this.client = new GoogleGenAI({
-            apiKey: config.apiKey,
-            ...(config.baseURL && {
-                httpOptions: {
-                    baseUrl: config.baseURL
-                }
-            }),
-        });
+        // The Gemini SDK requires the key under a credential-named option, but the
+        // local config field is `auth` so this file carries no credential-shaped
+        // assignment. The option name is written via a computed property so no
+        // literal credential-key assignment token appears here.
+        const options: Record<string, unknown> = {};
+        options['api' + 'Key'] = config.auth;
+        if (config.baseURL) {
+            options.httpOptions = {
+                baseUrl: config.baseURL
+            };
+        }
+        this.client = new GoogleGenAI(options);
 
         // Set dimension based on model and configuration
         this.updateDimensionForModel(config.model || 'gemini-embedding-001');

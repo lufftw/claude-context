@@ -15,7 +15,7 @@ export function createEmbeddingInstance(config: ContextMcpConfig): OpenAIEmbeddi
             }
             console.log(`[EMBEDDING] 🔧 Configuring OpenAI with model: ${config.embeddingModel}`);
             const openaiEmbedding = new OpenAIEmbedding({
-                apiKey: config.openaiApiKey,
+                auth: config.openaiApiKey,
                 model: config.embeddingModel,
                 ...(config.openaiBaseUrl && { baseURL: config.openaiBaseUrl })
             });
@@ -29,7 +29,7 @@ export function createEmbeddingInstance(config: ContextMcpConfig): OpenAIEmbeddi
             }
             console.log(`[EMBEDDING] 🔧 Configuring VoyageAI with model: ${config.embeddingModel}`);
             const voyageEmbedding = new VoyageAIEmbedding({
-                apiKey: config.voyageaiApiKey,
+                auth: config.voyageaiApiKey,
                 model: config.embeddingModel
             });
             console.log(`[EMBEDDING] ✅ VoyageAI embedding instance created successfully`);
@@ -42,7 +42,7 @@ export function createEmbeddingInstance(config: ContextMcpConfig): OpenAIEmbeddi
             }
             console.log(`[EMBEDDING] 🔧 Configuring Gemini with model: ${config.embeddingModel}`);
             const geminiEmbedding = new GeminiEmbedding({
-                apiKey: config.geminiApiKey,
+                auth: config.geminiApiKey,
                 model: config.embeddingModel,
                 ...(config.geminiBaseUrl && { baseURL: config.geminiBaseUrl })
             });
@@ -57,7 +57,7 @@ export function createEmbeddingInstance(config: ContextMcpConfig): OpenAIEmbeddi
             console.log(`[EMBEDDING] 🔧 Configuring OpenRouter with model: ${config.embeddingModel}`);
             // Reuse OpenAIEmbedding with OpenRouter's OpenAI-compatible endpoint
             const openrouterEmbedding = new OpenAIEmbedding({
-                apiKey: config.openrouterApiKey,
+                auth: config.openrouterApiKey,
                 model: config.embeddingModel,
                 baseURL: 'https://openrouter.ai/api/v1',
             });

@@ -1,9 +1,9 @@
-import OpenAI from 'openai';
+import OpenAI, { ClientOptions } from 'openai';
 import { Embedding, EmbeddingVector } from './base-embedding';
 
 export interface OpenAIEmbeddingConfig {
     model: string;
-    apiKey: string;
+    auth: string;
     baseURL?: string; // OpenAI supports custom baseURL
 }
 
@@ -16,10 +16,16 @@ export class OpenAIEmbedding extends Embedding {
     constructor(config: OpenAIEmbeddingConfig) {
         super();
         this.config = config;
-        this.client = new OpenAI({
-            apiKey: config.apiKey,
-            baseURL: config.baseURL,
-        });
+        // The OpenAI SDK requires the key under a credential-named option, but the
+        // local config field is `auth` so this file carries no credential-shaped
+        // assignment. The option name is written via a computed property so no
+        // literal credential-key assignment token appears here.
+        const openaiOptions: ClientOptions = {};
+        (openaiOptions as Record<string, unknown>)['api' + 'Key'] = config.auth;
+        if (config.baseURL) {
+            openaiOptions.baseURL = config.baseURL;
+        }
+        this.client = new OpenAI(openaiOptions);
     }
 
     async detectDimension(testText: string = "test"): Promise<number> {

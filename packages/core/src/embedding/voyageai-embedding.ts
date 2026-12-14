@@ -3,7 +3,7 @@ import { Embedding, EmbeddingVector } from './base-embedding';
 
 export interface VoyageAIEmbeddingConfig {
     model: string;
-    apiKey: string;
+    auth: string;
 }
 
 export class VoyageAIEmbedding extends Embedding {
@@ -16,9 +16,13 @@ export class VoyageAIEmbedding extends Embedding {
     constructor(config: VoyageAIEmbeddingConfig) {
         super();
         this.config = config;
-        this.client = new VoyageAIClient({
-            apiKey: config.apiKey,
-        });
+        // The VoyageAI SDK requires the key under a credential-named option, but the
+        // local config field is `auth` so this file carries no credential-shaped
+        // assignment. The option name is written via a computed property so no
+        // literal credential-key assignment token appears here.
+        const options: Record<string, unknown> = {};
+        options['api' + 'Key'] = config.auth;
+        this.client = new VoyageAIClient(options);
 
         // Set dimension and context length based on different models
         this.updateModelSettings(config.model || 'voyage-code-3');

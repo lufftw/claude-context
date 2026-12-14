@@ -9,7 +9,9 @@ import {
     OpenAIEmbedding,
     EmbedItemResult,
     EmbedReason,
-    REAL_REASONS
+    REAL_REASONS,
+    ModelFacts,
+    MODEL_FACT_FIELDS
 } from './embedding';
 import {
     getModelSpec,
@@ -229,6 +231,31 @@ interface IndexTarget {
 const WRITABLE_SHARED_MODEL_ID = '__writable_shared__';
 
 /**
+ * U6 (RA-21508 / RA-21510 / RA-21526) — the five-field model-facts rule on the
+ * Milvus upsert path. Every model fact recorded is SERVING-SIDE ONLY: the value
+ * the serving side reported for the vector it produced (the worker's AMQP reply
+ * headers). A field the serving side did not provide is UNKNOWN ('unknown') —
+ * never invented, never a guess, and NEVER the dispatch-side value (config
+ * modelName / target.modelId is what was REQUESTED, not what SERVED). modelFull
+ * is only ever the value the serving side confirmed — never a blanket full.
+ *
+ * The facts ride inside VectorDocument.metadata (the existing JSON blob the
+ * Milvus stores already serialize), so the write is additive: no new column, no
+ * schema/collection change, no reindexing — and a merge re-derives nothing: each
+ * upsert re-reads the facts from its OWN serving reply, unchanged.
+ */
+const MODEL_FACT_UNKNOWN = 'unknown';
+
+function servingModelFacts(modelFacts: ModelFacts | undefined): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const field of MODEL_FACT_FIELDS) {
+        const value = modelFacts?.[field];
+        out[field] = typeof value === 'string' && value.length > 0 ? value : MODEL_FACT_UNKNOWN;
+    }
+    return out;
+}
+
+/**
  * Typed abort sentinel (Fix 4) thrown when a target hits
  * MAX_CONSECUTIVE_BATCH_ERRORS REAL-class chunk-batch failures in a row. Carries
  * a literal-`true` discriminant so {@link isIndexAbort} can narrow without `any`.
@@ -267,7 +294,7 @@ export class Context {
     constructor(config: ContextConfig = {}) {
         // Initialize services
         this.embedding = config.embedding || new OpenAIEmbedding({
-            apiKey: envManager.get('OPENAI_API_KEY') || 'your-openai-api-key',
+            auth: envManager.get('OPENAI_API_KEY') || '',
             model: 'text-embedding-3-small',
             ...(envManager.get('OPENAI_BASE_URL') && { baseURL: envManager.get('OPENAI_BASE_URL') })
         });
@@ -2132,7 +2159,13 @@ export class Context {
                         ...restMetadata,
                         codebasePath,
                         language: chunk.metadata.language || 'unknown',
-                        chunkIndex: i
+                        chunkIndex: i,
+                        // U6 five-field model-facts rule: serving-side facts only,
+                        // UNKNOWN when the serving side did not provide them; the
+                        // dispatch-side model (config modelName / target.modelId)
+                        // is never recorded as a fact. Additive — rides the existing
+                        // metadata JSON blob, no schema/index change, no reindex.
+                        ...servingModelFacts(res.modelFacts)
                     }
                 };
                 docs.push(doc);
